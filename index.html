@@ -121,8 +121,9 @@ function render(i){
 function update(){
   const n = DECK.engine === 'morph' ? DECK.slides.length - 1 : DECK.slides.length;
   const p = DECK.engine === 'morph' ? Math.max(cur, 1) : cur + 1;
-  document.getElementById('pos').textContent = `${p} / ${n}`;
-  if (history.replaceState) history.replaceState(null, '', '#' + p);
+  // on-screen number matches the script: the opening frame is slide 1, so show 1..27
+  document.getElementById('pos').textContent = DECK.engine === 'morph' ? `${cur + 1} / ${DECK.slides.length}` : `${p} / ${n}`;
+  if (history.replaceState) history.replaceState(null, '', '#' + (DECK.engine === 'morph' ? cur + 1 : p));
 }
 const wait = ms => new Promise(r => setTimeout(r, ms));
 const EASE_M = 'cubic-bezier(.62,0,.24,1)';
@@ -249,7 +250,8 @@ addEventListener('pointermove', e => { px = e.clientX/innerWidth - .5; py = e.cl
   })();
 })();
 
-const start = parseInt(location.hash.slice(1)) || 0;
+// #N in the address is the on-screen slide number (1..27); the morph deck's array starts at 0
+const start = Math.max(0, (parseInt(location.hash.slice(1)) || 0) - (DECK.engine === 'morph' ? 1 : 0));
 const auto = parseFloat(new URLSearchParams(location.search).get('auto'));
 // Load and decode every picture before the first slide, so no slide ever animates an empty frame.
 // (Without this, pictures only arrived after a slide had played, and showed up only on a second visit.)
