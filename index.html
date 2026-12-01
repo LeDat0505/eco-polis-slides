@@ -41,6 +41,16 @@ const SLOW = {5: 1.5, 6: 1.7, 23: 1.6};
 // no gold dust on the 2025 flood / real-world slides
 const NODUST = new Set([2, 3, 4, 24, 25, 26]);
 function setDust(j){ dust.style.transition = 'opacity 1s'; dust.style.opacity = NODUST.has(j) ? 0 : 1; }
+// scene changes (arriving at on-screen slide 4, 11, 26): a plain cross-fade instead of a morph
+const CUT = new Set([3, 10, 25]);
+// An object parked far outside the canvas would fly thousands of pixels in one morph. For the animation only,
+// pull it in to just outside the nearest edge (still hidden), so it enters and leaves from close by.
+function park(b){
+  const [x, y, w, h] = b;
+  if (x < 1920 && y < 1080 && x + w > 0 && y + h > 0) return b;
+  const m = 80 + .25*Math.max(w, h);
+  return [Math.min(Math.max(x, -w - m), 1920 + m), Math.min(Math.max(y, -h - m), 1080 + m), w, h];
+}
 let cur = -1, busy = false, live = new Map();
 
 (function theme(){
@@ -138,7 +148,7 @@ async function morphTo(j){
     if (old && look(old._e) !== look(e)){
       // Same name, different picture or wording: PowerPoint cross-fades them while they move. Do the same:
       // the old one moves and fades out, the new one starts where the old one was, moves with it and fades in.
-      const a = old._e.box, b = e.box, r0 = (old._e.rot||0)+'deg', r1 = (e.rot||0)+'deg';
+      const a = park(old._e.box), b = park(e.box), r0 = (old._e.rot||0)+'deg', r1 = (e.rot||0)+'deg';
       const kf = [{left:a[0]+'px',top:a[1]+'px',width:a[2]+'px',height:a[3]+'px',rotate:r0},{left:b[0]+'px',top:b[1]+'px',width:b[2]+'px',height:b[3]+'px',rotate:r1}];
       const gone = old; live.delete(e.id);
       jobs.push(gone.animate(kf.map((f, x) => ({...f, opacity: 1 - x})), {duration:dur, delay, easing:EASE_M, fill:'forwards'}).finished.then(() => gone.remove()));
@@ -146,13 +156,13 @@ async function morphTo(j){
       // Keep the next slide's stacking order: kept objects are re-appended in list order below, so the pair must be
       // re-appended here too, or a background moved later would cover the new text or picture.
       stage.insertBefore(gone, dust); stage.insertBefore(el, dust); live.set(e.id, el);
-      jobs.push(el.animate(kf.map((f, x) => ({...f, opacity: x})), {duration:dur, delay, easing:EASE_M, fill:'forwards'}).finished.then(() => { setBox(el, b); el.style.rotate = r1; el.style.opacity = 1; el.getAnimations().forEach(x => x.cancel()); }));
+      jobs.push(el.animate(kf.map((f, x) => ({...f, opacity: x})), {duration:dur, delay, easing:EASE_M, fill:'forwards'}).finished.then(() => { setBox(el, e.box); el.style.rotate = r1; el.style.opacity = 1; el.getAnimations().forEach(x => x.cancel()); }));
       return;
     }
     if (old){
-      const a = old._e.box, b = e.box;
+      const a = park(old._e.box), b = park(e.box);
       const r0 = (old._e.rot||0)+'deg', r1 = (e.rot||0)+'deg';
-      jobs.push(old.animate([{left:a[0]+'px',top:a[1]+'px',width:a[2]+'px',height:a[3]+'px',rotate:r0},{left:b[0]+'px',top:b[1]+'px',width:b[2]+'px',height:b[3]+'px',rotate:r1}],{duration:dur,delay,easing:EASE_M,fill:'forwards'}).finished.then(()=>{setBox(old,b); old.style.rotate=r1; old.getAnimations().forEach(x=>x.cancel());}));
+      jobs.push(old.animate([{left:a[0]+'px',top:a[1]+'px',width:a[2]+'px',height:a[3]+'px',rotate:r0},{left:b[0]+'px',top:b[1]+'px',width:b[2]+'px',height:b[3]+'px',rotate:r1}],{duration:dur,delay,easing:EASE_M,fill:'forwards'}).finished.then(()=>{setBox(old,e.box); old.style.rotate=r1; old.getAnimations().forEach(x=>x.cancel());}));
       const im = old.querySelector('.crop img');
       if (im && e.k === 'img' && JSON.stringify(old._e.crop) !== JSON.stringify(e.crop)){
         const s0 = {left:im.style.left, top:im.style.top, width:im.style.width, height:im.style.height}, t = document.createElement('i'); cropStyle(t, e.crop);
@@ -172,6 +182,19 @@ async function morphTo(j){
     jobs.push(el.animate([{opacity:1},{opacity:0, filter:'blur(6px)'}],{duration:800*MS*(SLOW[j]||1),easing:'ease-in',fill:'forwards'}).finished.then(()=>{el.remove(); live.delete(id);}));
   }
   await Promise.all(jobs); cur = j; update();
+}
+
+// Scene change: lay the whole next slide over the current one and fade it in, then drop the old one.
+async function fadeTo(j){
+  const next = DECK.slides[j], old = [...live.values()], jobs = [];
+  await ready(next);
+  live.clear();
+  next.forEach((e, k) => {
+    const el = make(e, depthOf(e, k, next.length)); el.style.opacity = 0; stage.insertBefore(el, dust); live.set(e.id, el);
+    jobs.push(el.animate([{opacity:0},{opacity:1}], {duration:900*MS, easing:'ease-in-out', fill:'forwards'}).finished
+      .then(() => { el.style.opacity = 1; el.getAnimations().forEach(x => x.cancel()); }));
+  });
+  await Promise.all(jobs); old.forEach(el => el.remove()); cur = j; update();
 }
 
 function fxFrames(e, phase){
@@ -211,7 +234,7 @@ async function go(j){
   busy = true; setDust(j);
   try {
     if (DECK.engine === 'morph'){
-      if (j === cur + 1) await morphTo(j); else render(j);
+      if (j === cur + 1) await (CUT.has(j) ? fadeTo(j) : morphTo(j)); else render(j);
     } else {
       if (j === cur + 1){ await peekOut(); await peekIn(j); } else render(j);
     }
